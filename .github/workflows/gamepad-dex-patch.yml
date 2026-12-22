@@ -7,6 +7,7 @@ on:
     paths:
       - android/app/src/main/java/com/x360android/port/GamepadGameActivity.java
       - android/app/src/main/java/com/x360android/port/GamepadLauncherActivity.java
+      - android/app/src/main/java/com/x360android/port/InputLauncherAct.java
       - .github/workflows/gamepad-dex-patch.yml
   workflow_dispatch:
 
@@ -50,7 +51,7 @@ jobs:
           set -euxo pipefail
           CLASSES="app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"
           mapfile -t PATCH_CLASSES < <(find "$CLASSES/com/x360android/port" -maxdepth 1 -type f \
-            \( -name 'GamepadGameActivity*.class' -o -name 'GamepadLauncherActivity*.class' \) | sort)
+            \( -name 'GamepadGameActivity*.class' -o -name 'InputLauncherAct*.class' \) | sort)
           test "${#PATCH_CLASSES[@]}" -ge 2
           mkdir -p dex-output
           "$ANDROID_HOME/build-tools/35.0.0/d8" \
