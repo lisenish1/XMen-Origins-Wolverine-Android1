@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = 'X360AndroidPort'
-include ':app'
+include ':app', ':gamepadtest'
