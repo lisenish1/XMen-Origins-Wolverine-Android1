@@ -1,0 +1,72 @@
+name: Build gamepad DEX patch for the original APK
+
+on:
+  push:
+    branches:
+      - fix/android-gamepad-input
+    paths:
+      - android/app/src/main/java/com/x360android/port/GamepadGameActivity.java
+      - android/app/src/main/java/com/x360android/port/GamepadLauncherActivity.java
+      - android/app/src/main/java/com/x360android/port/InputLauncherAct.java
+      - .github/workflows/gamepad-dex-patch.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-gamepad-dex:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: android/**/*.gradle*
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android 35 platform and build tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
+
+      - name: Compile app Java sources only
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:compileDebugJavaWithJavac --no-daemon --stacktrace
+
+      - name: Convert only wrapper classes to a separate DEX
+        working-directory: android
+        run: |
+          set -euxo pipefail
+          CLASSES="app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"
+          mapfile -t PATCH_CLASSES < <(find "$CLASSES/com/x360android/port" -maxdepth 1 -type f \
+            \( -name 'GamepadGameActivity*.class' -o -name 'InputLauncherAct*.class' \) | sort)
+          test "${#PATCH_CLASSES[@]}" -ge 2
+          mkdir -p dex-output
+          "$ANDROID_HOME/build-tools/35.0.0/d8" \
+            --min-api 29 \
+            --lib "$ANDROID_HOME/platforms/android-35/android.jar" \
+            --classpath "$CLASSES" \
+            --output dex-output \
+            "${PATCH_CLASSES[@]}"
+          test -s dex-output/classes.dex
+          mv dex-output/classes.dex Wolverine_Gamepad_Patch.dex
+
+      - name: Upload DEX patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wolverine-Gamepad-DEX-Patch
+          path: android/Wolverine_Gamepad_Patch.dex
+          if-no-files-found: error
+          retention-days: 14

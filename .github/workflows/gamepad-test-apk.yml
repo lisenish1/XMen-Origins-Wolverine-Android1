@@ -1,0 +1,54 @@
+name: Build Wolverine Gamepad Test APK
+
+on:
+  push:
+    branches:
+      - fix/android-gamepad-input
+    paths:
+      - android/settings.gradle
+      - android/gamepadtest/**
+      - .github/workflows/gamepad-test-apk.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-gamepad-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: android/**/*.gradle*
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android 35 platform and build tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
+
+      - name: Build installable controller tester
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :gamepadtest:assembleDebug --no-daemon --stacktrace
+          cp gamepadtest/build/outputs/apk/debug/gamepadtest-debug.apk Wolverine_Gamepad_Test.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wolverine-Gamepad-Test-APK
+          path: android/Wolverine_Gamepad_Test.apk
+          if-no-files-found: error
+          retention-days: 14

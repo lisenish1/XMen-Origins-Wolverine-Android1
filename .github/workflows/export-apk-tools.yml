@@ -1,0 +1,48 @@
+name: Export Android APK signing tools
+
+on:
+  push:
+    branches:
+      - fix/android-gamepad-input
+    paths:
+      - .github/workflows/export-apk-tools.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Build Tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
+
+      - name: Package apksigner and zipalign
+        run: |
+          set -euxo pipefail
+          mkdir -p exported-tools/lib
+          cp "$ANDROID_HOME/build-tools/35.0.0/apksigner" exported-tools/
+          cp "$ANDROID_HOME/build-tools/35.0.0/zipalign" exported-tools/
+          cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" exported-tools/lib/
+          LIBCPP="$(find "$ANDROID_HOME/build-tools/35.0.0" -name 'libc++.so' -type f | head -n 1)"
+          test -n "$LIBCPP"
+          mkdir -p exported-tools/lib64
+          cp "$LIBCPP" exported-tools/lib64/libc++.so
+          chmod +x exported-tools/apksigner exported-tools/zipalign
+          tar -czf Android-APK-Tools.tar.gz -C exported-tools .
+
+      - name: Upload tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-APK-Tools
+          path: Android-APK-Tools.tar.gz
+          if-no-files-found: error
+          retention-days: 7

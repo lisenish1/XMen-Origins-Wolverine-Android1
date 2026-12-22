@@ -7,12 +7,16 @@ import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -20,6 +24,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import android.util.SparseArray;
 import java.io.File;
 import java.io.FileInputStream;
 import java.util.Properties;
@@ -53,6 +58,40 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     private long phase5SinceMs = -1L;
     private boolean revealedGameUi = false;
     private long lastLayoutMtime = 0L;
+
+    // Physical Bluetooth/USB controllers are forwarded into the same XInput
+    // bridge used by the on-screen controller.
+    private static final int[] PHYSICAL_BUTTON_MASKS = {
+            TouchControllerView.UP, TouchControllerView.DOWN,
+            TouchControllerView.LEFT, TouchControllerView.RIGHT,
+            TouchControllerView.START, TouchControllerView.BACK,
+            TouchControllerView.L3, TouchControllerView.R3,
+            TouchControllerView.LB, TouchControllerView.RB,
+            TouchControllerView.A, TouchControllerView.B,
+            TouchControllerView.X, TouchControllerView.Y
+    };
+
+    private static final class PhysicalPadState {
+        int keyMask;
+        int hatMask;
+        float leftX, leftY, rightX, rightY, leftTrigger, rightTrigger;
+        boolean leftTriggerKey, rightTriggerKey;
+    }
+
+    private final SparseArray<PhysicalPadState> physicalPads = new SparseArray<>();
+    private int lastPhysicalButtonMask;
+    private int activePhysicalPadId = -1;
+    private InputManager inputManager;
+    private boolean inputListenerRegistered;
+
+    private final InputManager.InputDeviceListener physicalPadListener =
+            new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int deviceId) { }
+        @Override public void onInputDeviceChanged(int deviceId) { }
+        @Override public void onInputDeviceRemoved(int deviceId) {
+            removePhysicalPad(deviceId);
+        }
+    };
 
     private final Runnable fpsUpdater = new Runnable() {
         @Override
@@ -102,6 +141,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         ensureAppOwnedWGameDirs(getExternalFilesDir(null));
         super.onCreate(savedInstanceState);
+        inputManager = (InputManager) getSystemService(INPUT_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -224,6 +264,237 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         mainHandler.postDelayed(fpsUpdater, 500);
     }
 
+
+    private boolean isPhysicalGamepad(int deviceId, int eventSource) {
+        InputDevice device = InputDevice.getDevice(deviceId);
+        if (device == null || device.isVirtual()) return false;
+
+        int sources = device.getSources() | eventSource;
+        if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                || (sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD) {
+            return true;
+        }
+
+        // Some Bluetooth pads expose their buttons through a non-alphabetic
+        // keyboard interface rather than SOURCE_GAMEPAD.
+        if ((sources & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+                && device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
+            boolean[] hasA = device.hasKeys(new int[]{KeyEvent.KEYCODE_BUTTON_A});
+            return hasA.length > 0 && hasA[0];
+        }
+        return false;
+    }
+
+    private PhysicalPadState getPhysicalPadState(int deviceId) {
+        PhysicalPadState state = physicalPads.get(deviceId);
+        if (state == null) {
+            state = new PhysicalPadState();
+            physicalPads.put(deviceId, state);
+        }
+        activePhysicalPadId = deviceId;
+        return state;
+    }
+
+    private int physicalButtonMaskForKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP: return TouchControllerView.UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return TouchControllerView.DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return TouchControllerView.LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return TouchControllerView.RIGHT;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_BUTTON_A:
+            case KeyEvent.KEYCODE_BUTTON_1: return TouchControllerView.A;
+            case KeyEvent.KEYCODE_BUTTON_B:
+            case KeyEvent.KEYCODE_BUTTON_2: return TouchControllerView.B;
+            case KeyEvent.KEYCODE_BUTTON_X:
+            case KeyEvent.KEYCODE_BUTTON_3: return TouchControllerView.X;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+            case KeyEvent.KEYCODE_BUTTON_4: return TouchControllerView.Y;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+            case KeyEvent.KEYCODE_BUTTON_5: return TouchControllerView.LB;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+            case KeyEvent.KEYCODE_BUTTON_6: return TouchControllerView.RB;
+            case KeyEvent.KEYCODE_BUTTON_START:
+            case KeyEvent.KEYCODE_BUTTON_10:
+            case KeyEvent.KEYCODE_MENU: return TouchControllerView.START;
+            case KeyEvent.KEYCODE_BUTTON_SELECT:
+            case KeyEvent.KEYCODE_BUTTON_9:
+            case KeyEvent.KEYCODE_BACK: return TouchControllerView.BACK;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL:
+            case KeyEvent.KEYCODE_BUTTON_11: return TouchControllerView.L3;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR:
+            case KeyEvent.KEYCODE_BUTTON_12: return TouchControllerView.R3;
+            default: return 0;
+        }
+    }
+
+    private float clampAxis(float value) {
+        return Math.max(-1.0f, Math.min(1.0f, value));
+    }
+
+    private float normalizeStickAxis(MotionEvent event, InputDevice device, int axis, int source) {
+        InputDevice.MotionRange range = device.getMotionRange(axis, source);
+        float value = event.getAxisValue(axis);
+        if (range != null) {
+            float span = range.getMax() - range.getMin();
+            if (span > 0.0001f) value = ((value - range.getMin()) / span) * 2.0f - 1.0f;
+            if (Math.abs(value) < range.getFlat()) value = 0.0f;
+        }
+        return clampAxis(value);
+    }
+
+    private float normalizeTriggerAxis(MotionEvent event, InputDevice device,
+                                       int primaryAxis, int fallbackAxis, int source) {
+        int axis = device.getMotionRange(primaryAxis, source) != null
+                ? primaryAxis : fallbackAxis;
+        InputDevice.MotionRange range = device.getMotionRange(axis, source);
+        if (range == null) return 0.0f;
+        float value = event.getAxisValue(axis);
+        float span = range.getMax() - range.getMin();
+        if (span > 0.0001f) value = (value - range.getMin()) / span;
+        return Math.max(0.0f, Math.min(1.0f, value));
+    }
+
+    private boolean handlePhysicalKey(KeyEvent event) {
+        int deviceId = event.getDeviceId();
+        if (!isPhysicalGamepad(deviceId, event.getSource())) return false;
+
+        int action = event.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
+        boolean down = action == KeyEvent.ACTION_DOWN;
+        int keyCode = event.getKeyCode();
+        boolean leftTriggerKey = keyCode == KeyEvent.KEYCODE_BUTTON_L2
+                || keyCode == KeyEvent.KEYCODE_BUTTON_7;
+        boolean rightTriggerKey = keyCode == KeyEvent.KEYCODE_BUTTON_R2
+                || keyCode == KeyEvent.KEYCODE_BUTTON_8;
+        int mask = physicalButtonMaskForKey(keyCode);
+        if (!leftTriggerKey && !rightTriggerKey && mask == 0) return false;
+
+        PhysicalPadState state = getPhysicalPadState(deviceId);
+        if (leftTriggerKey) {
+            state.leftTriggerKey = down;
+        } else if (rightTriggerKey) {
+            state.rightTriggerKey = down;
+        } else if (down) {
+            state.keyMask |= mask;
+        } else {
+            state.keyMask &= ~mask;
+        }
+
+        publishPhysicalPad();
+        return true;
+    }
+
+    private boolean handlePhysicalMotion(MotionEvent event) {
+        if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
+        int deviceId = event.getDeviceId();
+        if (!isPhysicalGamepad(deviceId, event.getSource())) return false;
+
+        InputDevice device = event.getDevice();
+        if (device == null) return false;
+        int source = event.getSource();
+        PhysicalPadState state = getPhysicalPadState(deviceId);
+
+        state.leftX = normalizeStickAxis(event, device, MotionEvent.AXIS_X, source);
+        // Android reports positive Y downward; the touch stick uses positive Y upward.
+        state.leftY = -normalizeStickAxis(event, device, MotionEvent.AXIS_Y, source);
+
+        boolean hasRxRy = device.getMotionRange(MotionEvent.AXIS_RX, source) != null
+                && device.getMotionRange(MotionEvent.AXIS_RY, source) != null;
+        int rightXAxis = hasRxRy ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z;
+        int rightYAxis = hasRxRy ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ;
+        state.rightX = normalizeStickAxis(event, device, rightXAxis, source);
+        state.rightY = -normalizeStickAxis(event, device, rightYAxis, source);
+
+        state.leftTrigger = normalizeTriggerAxis(event, device,
+                MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE, source);
+        state.rightTrigger = normalizeTriggerAxis(event, device,
+                MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS, source);
+
+        state.hatMask = 0;
+        float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        if (hatX < -0.5f) state.hatMask |= TouchControllerView.LEFT;
+        if (hatX > 0.5f) state.hatMask |= TouchControllerView.RIGHT;
+        if (hatY < -0.5f) state.hatMask |= TouchControllerView.UP;
+        if (hatY > 0.5f) state.hatMask |= TouchControllerView.DOWN;
+
+        publishPhysicalPad();
+        return true;
+    }
+
+    private void publishPhysicalPad() {
+        int combinedButtons = 0;
+        for (int i = 0; i < physicalPads.size(); i++) {
+            PhysicalPadState state = physicalPads.valueAt(i);
+            combinedButtons |= state.keyMask | state.hatMask;
+        }
+
+        int changed = combinedButtons ^ lastPhysicalButtonMask;
+        for (int mask : PHYSICAL_BUTTON_MASKS) {
+            if ((changed & mask) != 0) nativeButton(mask, (combinedButtons & mask) != 0);
+        }
+        lastPhysicalButtonMask = combinedButtons;
+
+        PhysicalPadState active = physicalPads.get(activePhysicalPadId);
+        if (active == null && physicalPads.size() > 0) {
+            activePhysicalPadId = physicalPads.keyAt(0);
+            active = physicalPads.valueAt(0);
+        }
+        if (active == null) {
+            nativeStick(0, 0.0f, 0.0f);
+            nativeStick(1, 0.0f, 0.0f);
+            nativeTrigger(0, 0.0f);
+            nativeTrigger(1, 0.0f);
+            return;
+        }
+
+        nativeStick(0, active.leftX, active.leftY);
+        nativeStick(1, active.rightX, active.rightY);
+        nativeTrigger(0, Math.max(active.leftTrigger, active.leftTriggerKey ? 1.0f : 0.0f));
+        nativeTrigger(1, Math.max(active.rightTrigger, active.rightTriggerKey ? 1.0f : 0.0f));
+    }
+
+    private void removePhysicalPad(int deviceId) {
+        if (physicalPads.get(deviceId) == null) return;
+        physicalPads.remove(deviceId);
+        if (activePhysicalPadId == deviceId) activePhysicalPadId = -1;
+        publishPhysicalPad();
+    }
+
+    private void releasePhysicalPads() {
+        physicalPads.clear();
+        activePhysicalPadId = -1;
+        publishPhysicalPad();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (handlePhysicalKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (handlePhysicalMotion(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private void registerPhysicalPadListener() {
+        if (inputManager != null && !inputListenerRegistered && mainHandler != null) {
+            inputManager.registerInputDeviceListener(physicalPadListener, mainHandler);
+            inputListenerRegistered = true;
+        }
+    }
+
+    private void unregisterPhysicalPadListener() {
+        if (inputManager != null && inputListenerRegistered) {
+            inputManager.unregisterInputDeviceListener(physicalPadListener);
+            inputListenerRegistered = false;
+        }
+    }
+
     private void revealGameHud() {
         if (revealedGameUi) return;
         revealedGameUi = true;
@@ -297,6 +568,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     protected void onResume() {
         super.onResume();
+        registerPhysicalPadListener();
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
@@ -325,6 +597,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     protected void onPause() {
         super.onPause();
+        unregisterPhysicalPadListener();
+        releasePhysicalPads();
         if (overlay != null) overlay.releaseAllInputs();
         try { nativeSetFocused(false); } catch (Throwable ignored) {}
     }
