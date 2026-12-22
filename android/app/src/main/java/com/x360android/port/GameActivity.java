@@ -349,13 +349,10 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         int axis = device.getMotionRange(primaryAxis, source) != null
                 ? primaryAxis : fallbackAxis;
         InputDevice.MotionRange range = device.getMotionRange(axis, source);
+        if (range == null) return 0.0f;
         float value = event.getAxisValue(axis);
-        if (range != null) {
-            float span = range.getMax() - range.getMin();
-            if (span > 0.0001f) value = (value - range.getMin()) / span;
-        } else {
-            value = (value + 1.0f) * 0.5f;
-        }
+        float span = range.getMax() - range.getMin();
+        if (span > 0.0001f) value = (value - range.getMin()) / span;
         return Math.max(0.0f, Math.min(1.0f, value));
     }
 
@@ -367,17 +364,22 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
         boolean down = action == KeyEvent.ACTION_DOWN;
         int keyCode = event.getKeyCode();
-        PhysicalPadState state = getPhysicalPadState(deviceId);
+        boolean leftTriggerKey = keyCode == KeyEvent.KEYCODE_BUTTON_L2
+                || keyCode == KeyEvent.KEYCODE_BUTTON_7;
+        boolean rightTriggerKey = keyCode == KeyEvent.KEYCODE_BUTTON_R2
+                || keyCode == KeyEvent.KEYCODE_BUTTON_8;
+        int mask = physicalButtonMaskForKey(keyCode);
+        if (!leftTriggerKey && !rightTriggerKey && mask == 0) return false;
 
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_L2 || keyCode == KeyEvent.KEYCODE_BUTTON_7) {
+        PhysicalPadState state = getPhysicalPadState(deviceId);
+        if (leftTriggerKey) {
             state.leftTriggerKey = down;
-        } else if (keyCode == KeyEvent.KEYCODE_BUTTON_R2 || keyCode == KeyEvent.KEYCODE_BUTTON_8) {
+        } else if (rightTriggerKey) {
             state.rightTriggerKey = down;
+        } else if (down) {
+            state.keyMask |= mask;
         } else {
-            int mask = physicalButtonMaskForKey(keyCode);
-            if (mask == 0) return false;
-            if (down) state.keyMask |= mask;
-            else state.keyMask &= ~mask;
+            state.keyMask &= ~mask;
         }
 
         publishPhysicalPad();
@@ -395,14 +397,15 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         PhysicalPadState state = getPhysicalPadState(deviceId);
 
         state.leftX = normalizeStickAxis(event, device, MotionEvent.AXIS_X, source);
-        state.leftY = normalizeStickAxis(event, device, MotionEvent.AXIS_Y, source);
+        // Android reports positive Y downward; the touch stick uses positive Y upward.
+        state.leftY = -normalizeStickAxis(event, device, MotionEvent.AXIS_Y, source);
 
         boolean hasRxRy = device.getMotionRange(MotionEvent.AXIS_RX, source) != null
                 && device.getMotionRange(MotionEvent.AXIS_RY, source) != null;
         int rightXAxis = hasRxRy ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z;
         int rightYAxis = hasRxRy ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ;
         state.rightX = normalizeStickAxis(event, device, rightXAxis, source);
-        state.rightY = normalizeStickAxis(event, device, rightYAxis, source);
+        state.rightY = -normalizeStickAxis(event, device, rightYAxis, source);
 
         state.leftTrigger = normalizeTriggerAxis(event, device,
                 MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE, source);
