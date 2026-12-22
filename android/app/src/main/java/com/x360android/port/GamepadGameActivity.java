@@ -1,13 +1,19 @@
 package com.x360android.port;
 
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -69,13 +75,18 @@ public class GamepadGameActivity extends GameActivity {
     private boolean listenerRegistered;
     private int lastButtonMask;
 
-    // The stock activity reveals its touch controls after shader preparation.
-    // Keep those views GONE while this controller-only activity is running.
+    // Touch controls start hidden. The small persistent switch remains visible.
+    private boolean touchControlsVisible;
+    private TextView touchToggle;
+
+    // GameActivity reveals the touch overlay after shader preparation. Re-apply
+    // the selected visibility while leaving the independent toggle accessible.
     private final Runnable hideTouchHud = new Runnable() {
         @Override public void run() {
-            hideViewField("overlay");
-            hideViewField("controlsPill");
+            hideViewField("overlay", touchControlsVisible ? View.VISIBLE : View.GONE);
+            hideViewField("controlsPill", View.GONE);
             hideEditorToolbar();
+            updateToggleLabel();
             inputHandler.postDelayed(this, 200);
         }
     };
@@ -95,6 +106,9 @@ public class GamepadGameActivity extends GameActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         inputManager = (InputManager) getSystemService(INPUT_SERVICE);
+        touchControlsVisible = getPreferences(MODE_PRIVATE)
+                .getBoolean("touch_controls_visible", false);
+        createTouchToggle();
         startHidingTouchHud();
         registerPadListener();
     }
@@ -126,16 +140,70 @@ public class GamepadGameActivity extends GameActivity {
         inputHandler.post(hideTouchHud);
     }
 
-    private void hideViewField(String name) {
+    private void hideViewField(String name, int visibility) {
         try {
             Field field = GameActivity.class.getDeclaredField(name);
             field.setAccessible(true);
             Object value = field.get(this);
             if (value instanceof View) {
                 View view = (View) value;
-                if (view.getVisibility() != View.GONE) view.setVisibility(View.GONE);
+                if (view.getVisibility() != visibility) view.setVisibility(visibility);
             }
         } catch (ReflectiveOperationException | RuntimeException ignored) { }
+    }
+
+    private void createTouchToggle() {
+        FrameLayout content = findViewById(android.R.id.content);
+        if (content == null) return;
+
+        touchToggle = new TextView(this);
+        touchToggle.setTextSize(11f);
+        touchToggle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        touchToggle.setTextColor(Color.WHITE);
+        touchToggle.setGravity(Gravity.CENTER);
+        touchToggle.setPadding(dp(12), dp(8), dp(12), dp(8));
+        touchToggle.setMinHeight(dp(34));
+        touchToggle.setBackground(toggleBackground());
+        touchToggle.setElevation(dp(8));
+        touchToggle.setClickable(true);
+        touchToggle.setFocusable(true);
+        touchToggle.setOnClickListener(v -> {
+            touchControlsVisible = !touchControlsVisible;
+            getPreferences(MODE_PRIVATE).edit()
+                    .putBoolean("touch_controls_visible", touchControlsVisible)
+                    .apply();
+            hideViewField("overlay", touchControlsVisible ? View.VISIBLE : View.GONE);
+            updateToggleLabel();
+        });
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        lp.topMargin = dp(12);
+        lp.rightMargin = dp(12);
+        content.addView(touchToggle, lp);
+        updateToggleLabel();
+    }
+
+    private GradientDrawable toggleBackground() {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(0xDD202938);
+        drawable.setCornerRadius(dp(18));
+        drawable.setStroke(dp(1), 0xFFB03A48);
+        return drawable;
+    }
+
+    private void updateToggleLabel() {
+        if (touchToggle != null) {
+            touchToggle.setText(touchControlsVisible
+                    ? "СКРЫТЬ КНОПКИ"
+                    : "ПОКАЗАТЬ КНОПКИ");
+        }
+    }
+
+    private int dp(float value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private void hideEditorToolbar() {
