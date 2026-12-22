@@ -32,6 +32,10 @@ jobs:
           cp "$ANDROID_HOME/build-tools/35.0.0/apksigner" exported-tools/
           cp "$ANDROID_HOME/build-tools/35.0.0/zipalign" exported-tools/
           cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" exported-tools/lib/
+          LIBCPP="$(find "$ANDROID_HOME/build-tools/35.0.0" -name 'libc++.so' -type f | head -n 1)"
+          test -n "$LIBCPP"
+          mkdir -p exported-tools/lib64
+          cp "$LIBCPP" exported-tools/lib64/libc++.so
           chmod +x exported-tools/apksigner exported-tools/zipalign
           tar -czf Android-APK-Tools.tar.gz -C exported-tools .
 
