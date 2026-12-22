@@ -49,16 +49,16 @@ jobs:
         run: |
           set -euxo pipefail
           CLASSES="app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"
-          test -f "$CLASSES/com/x360android/port/GamepadGameActivity.class"
-          test -f "$CLASSES/com/x360android/port/GamepadLauncherActivity.class"
+          mapfile -t PATCH_CLASSES < <(find "$CLASSES/com/x360android/port" -maxdepth 1 -type f \
+            \( -name 'GamepadGameActivity*.class' -o -name 'GamepadLauncherActivity*.class' \) | sort)
+          test "${#PATCH_CLASSES[@]}" -ge 2
           mkdir -p dex-output
           "$ANDROID_HOME/build-tools/35.0.0/d8" \
             --min-api 29 \
             --lib "$ANDROID_HOME/platforms/android-35/android.jar" \
             --classpath "$CLASSES" \
             --output dex-output \
-            "$CLASSES/com/x360android/port/GamepadGameActivity.class" \
-            "$CLASSES/com/x360android/port/GamepadLauncherActivity.class"
+            "${PATCH_CLASSES[@]}"
           test -s dex-output/classes.dex
           mv dex-output/classes.dex Wolverine_Gamepad_Patch.dex
 
