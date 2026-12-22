@@ -7,15 +7,17 @@ import android.os.Looper;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 
 /**
  * Runtime wrapper for the stock GameActivity. It forwards physical Android
  * gamepad events into the same JNI input methods used by the touch overlay.
+ * The touch HUD is hidden so the game is controller-only on screen.
  */
 public class GamepadGameActivity extends GameActivity {
     private static final int UP = TouchControllerView.UP;
@@ -67,6 +69,17 @@ public class GamepadGameActivity extends GameActivity {
     private boolean listenerRegistered;
     private int lastButtonMask;
 
+    // The stock activity reveals its touch controls after shader preparation.
+    // Keep those views GONE while this controller-only activity is running.
+    private final Runnable hideTouchHud = new Runnable() {
+        @Override public void run() {
+            hideViewField("overlay");
+            hideViewField("controlsPill");
+            hideEditorToolbar();
+            inputHandler.postDelayed(this, 200);
+        }
+    };
+
     private final InputManager.InputDeviceListener deviceListener =
             new InputManager.InputDeviceListener() {
         @Override public void onInputDeviceAdded(int id) { }
@@ -82,17 +95,20 @@ public class GamepadGameActivity extends GameActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         inputManager = (InputManager) getSystemService(INPUT_SERVICE);
+        startHidingTouchHud();
         registerPadListener();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        startHidingTouchHud();
         registerPadListener();
     }
 
     @Override
     protected void onPause() {
+        inputHandler.removeCallbacks(hideTouchHud);
         clearPadState();
         unregisterPadListener();
         super.onPause();
@@ -100,8 +116,41 @@ public class GamepadGameActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
+        inputHandler.removeCallbacks(hideTouchHud);
         unregisterPadListener();
         super.onDestroy();
+    }
+
+    private void startHidingTouchHud() {
+        inputHandler.removeCallbacks(hideTouchHud);
+        inputHandler.post(hideTouchHud);
+    }
+
+    private void hideViewField(String name) {
+        try {
+            Field field = GameActivity.class.getDeclaredField(name);
+            field.setAccessible(true);
+            Object value = field.get(this);
+            if (value instanceof View) {
+                View view = (View) value;
+                if (view.getVisibility() != View.GONE) view.setVisibility(View.GONE);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) { }
+    }
+
+    private void hideEditorToolbar() {
+        try {
+            Field field = GameActivity.class.getDeclaredField("editorHelper");
+            field.setAccessible(true);
+            Object helper = field.get(this);
+            if (helper == null) return;
+            Method getToolbar = helper.getClass().getMethod("getToolbarView");
+            Object value = getToolbar.invoke(helper);
+            if (value instanceof View) {
+                View view = (View) value;
+                if (view.getVisibility() != View.GONE) view.setVisibility(View.GONE);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) { }
     }
 
     private void registerPadListener() {
