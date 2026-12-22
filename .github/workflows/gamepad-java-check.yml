@@ -7,6 +7,12 @@ on:
     paths:
       - android/app/src/main/java/com/x360android/port/GameActivity.java
       - .github/workflows/gamepad-java-check.yml
+  pull_request:
+    branches:
+      - main
+    paths:
+      - android/app/src/main/java/com/x360android/port/GameActivity.java
+      - .github/workflows/gamepad-java-check.yml
   workflow_dispatch:
 
 permissions:
